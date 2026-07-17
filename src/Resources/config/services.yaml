@@ -1,0 +1,6 @@
+services:
+    Lle\CruditTranslationProvider\Provider\CruditProviderFactory:
+        arguments:
+            $client: '@http_client'
+        tags:
+            - { name: translation.provider_factory }

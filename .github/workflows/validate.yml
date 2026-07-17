@@ -1,0 +1,31 @@
+name: Validate
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+        branches: [main]
+
+jobs:
+    php-coding-standard:
+        name: "PHP Coding Standard"
+
+        runs-on: ubuntu-latest
+
+        steps:
+            -   uses: actions/checkout@v4
+
+            -   name: "Setup PHP"
+                uses: shivammathur/setup-php@v2
+                with:
+                    php-version: '8.4'
+                    coverage: none
+
+            -   name: "Validate composer.json"
+                run: composer validate --strict
+
+            -   name: "Install dependencies with Composer"
+                uses: ramsey/composer-install@v3
+
+            -   name: "PHP CodeSniffer Validations"
+                run: vendor/bin/phpcs

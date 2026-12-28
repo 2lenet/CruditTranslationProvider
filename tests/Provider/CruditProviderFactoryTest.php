@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Lle\CruditTranslationProvider\Tests\Provider;
 
 use Lle\CruditTranslationProvider\Provider\CruditProvider;

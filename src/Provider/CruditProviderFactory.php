@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Lle\CruditTranslationProvider\Provider;
 
 use Symfony\Component\Translation\Exception\InvalidArgumentException;
@@ -9,7 +11,7 @@ use Symfony\Component\Translation\Provider\Dsn;
 use Symfony\Component\Translation\Provider\ProviderInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
-class CruditProviderFactory extends AbstractProviderFactory
+final class CruditProviderFactory extends AbstractProviderFactory
 {
     public const SCHEME = 'crudit';
 
@@ -29,7 +31,7 @@ class CruditProviderFactory extends AbstractProviderFactory
     private const API_PATH = '/api/project/translation/';
 
     public function __construct(
-        protected HttpClientInterface $client,
+        private readonly HttpClientInterface $client,
     ) {
     }
 

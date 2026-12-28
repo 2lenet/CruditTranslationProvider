@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Lle\CruditTranslationProvider\Provider;
 
 use Symfony\Component\Translation\Exception\LogicException;
@@ -13,7 +15,7 @@ use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Symfony\Contracts\HttpClient\ResponseInterface;
 
-class CruditProvider implements ProviderInterface
+final class CruditProvider implements ProviderInterface
 {
     private const DOMAIN_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_.+-]*$/';
     /** Translations sent per request: a first push can carry the whole catalogue of a project. */
@@ -22,9 +24,9 @@ class CruditProvider implements ProviderInterface
     private const LOCALE_PATTERN = '/^[A-Za-z]{2,3}([_-][A-Za-z0-9]{2,8})*$/';
 
     public function __construct(
-        protected HttpClientInterface $client,
-        protected string $projectCode,
-        protected string $endpoint,
+        private readonly HttpClientInterface $client,
+        private readonly string $projectCode,
+        private readonly string $endpoint,
     ) {
     }
 
@@ -134,7 +136,7 @@ class CruditProvider implements ProviderInterface
      *
      * @return array<int|string, array<int|string, array<int|string, string|null>>>
      */
-    protected function validatePayload(mixed $content, ResponseInterface $response): array
+    private function validatePayload(mixed $content, ResponseInterface $response): array
     {
         if (!is_array($content)) {
             throw $this->invalidPayload('the response is not an object', $response);
@@ -192,7 +194,7 @@ class CruditProvider implements ProviderInterface
         return addcslashes(mb_substr($value, 0, $length), "\0..\37\177");
     }
 
-    protected function checkResponse(ResponseInterface $response, string $message): void
+    private function checkResponse(ResponseInterface $response, string $message): void
     {
         try {
             $statusCode = $response->getStatusCode();

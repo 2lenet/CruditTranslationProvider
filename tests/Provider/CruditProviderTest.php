@@ -312,4 +312,54 @@ class CruditProviderTest extends TestCase
 
         $this->createProvider($client)->write($translatorBag);
     }
+
+    public function testReadFallsBackToTheDefaultMessageWhenTheServerMessageIsNotAString(): void
+    {
+        $client = new MockHttpClient(fn () => new JsonMockResponse(['message' => ['nested']], ['http_code' => 500]));
+
+        self::expectException(ProviderException::class);
+        self::expectExceptionMessage('Unable to pull translations from crudit-studio. (HTTP 500)');
+
+        $this->createProvider($client)->read([], ['fr']);
+    }
+
+    public function testReadFallsBackToTheDefaultMessageWhenTheErrorBodyIsNotJson(): void
+    {
+        $client = new MockHttpClient(fn () => new MockResponse('<html>Bad gateway</html>', ['http_code' => 502]));
+
+        self::expectException(ProviderException::class);
+        self::expectExceptionMessage('Unable to pull translations from crudit-studio. (HTTP 502)');
+
+        $this->createProvider($client)->read([], ['fr']);
+    }
+
+    public function testTheServerMessageIsStrippedOfControlCharactersAndTruncated(): void
+    {
+        $client = new MockHttpClient(fn () => new JsonMockResponse(
+            ['message' => "\e[31mOops\e[0m" . str_repeat('x', 500)],
+            ['http_code' => 400]
+        ));
+
+        try {
+            $this->createProvider($client)->read([], ['fr']);
+            self::fail('A ProviderException was expected.');
+        } catch (ProviderException $e) {
+            self::assertStringNotContainsString("\e", $e->getMessage());
+            self::assertLessThan(260, strlen($e->getMessage()));
+            self::assertStringContainsString('Oops', $e->getMessage());
+        }
+    }
+
+    public function testRedirectsAreReportedAsErrors(): void
+    {
+        $client = new MockHttpClient(fn () => new MockResponse('', [
+            'http_code' => 302,
+            'response_headers' => ['Location: http://crudit-studio.example.com/'],
+        ]));
+
+        self::expectException(ProviderException::class);
+        self::expectExceptionMessage('(HTTP 302)');
+
+        $this->createProvider($client)->read([], ['fr']);
+    }
 }

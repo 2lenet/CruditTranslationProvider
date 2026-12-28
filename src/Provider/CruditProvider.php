@@ -9,12 +9,14 @@ use Symfony\Component\Translation\Provider\ProviderInterface;
 use Symfony\Component\Translation\TranslatorBag;
 use Symfony\Component\Translation\TranslatorBagInterface;
 use Symfony\Contracts\HttpClient\Exception\ExceptionInterface;
+use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Symfony\Contracts\HttpClient\ResponseInterface;
 
 class CruditProvider implements ProviderInterface
 {
     private const DOMAIN_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_.+-]*$/';
+    private const MAX_MESSAGE_LENGTH = 200;
     private const LOCALE_PATTERN = '/^[A-Za-z]{2,3}([_-][A-Za-z0-9]{2,8})*$/';
 
     public function __construct(
@@ -78,8 +80,11 @@ class CruditProvider implements ProviderInterface
 
         $this->checkResponse($response, 'Unable to pull translations from crudit-studio.');
 
-        /** @var array<string, array<string, array<string, string|null>>> $content domain => locale => key => content */
-        $content = $response->toArray(false);
+        try {
+            $content = $response->toArray(false);
+        } catch (ExceptionInterface $e) {
+            throw $this->invalidPayload('the body is not valid JSON', $response, $e);
+        }
 
         $messagesByLocale = [];
         foreach ($locales as $locale) {
@@ -168,19 +173,34 @@ class CruditProvider implements ProviderInterface
             : $domain;
     }
 
-    private function invalidPayload(string $reason, ResponseInterface $response): ProviderException
+    private function invalidPayload(string $reason, ResponseInterface $response, ?\Throwable $previous = null): ProviderException
     {
-        return new ProviderException(sprintf('Unexpected response from crudit-studio: %s.', $reason), $response);
+        return new ProviderException(
+            sprintf('Unexpected response from crudit-studio: %s.', $reason),
+            $response,
+            0,
+            $previous instanceof \Exception ? $previous : null
+        );
     }
 
-    private function printable(string $value): string
+    private function printable(string $value, int $length = 40): string
     {
-        return addcslashes(mb_substr($value, 0, 40), "\0..\37\177");
+        return addcslashes(mb_substr($value, 0, $length), "\0..\37\177");
     }
 
     protected function checkResponse(ResponseInterface $response, string $message): void
     {
-        $statusCode = $response->getStatusCode();
+        try {
+            $statusCode = $response->getStatusCode();
+        } catch (TransportExceptionInterface $e) {
+            throw new ProviderException(
+                sprintf('%s Network error: %s', $message, $this->printable($e->getMessage(), self::MAX_MESSAGE_LENGTH)),
+                $response,
+                0,
+                $e instanceof \Exception ? $e : null
+            );
+        }
+
         if ($statusCode >= 200 && $statusCode < 300) {
             return;
         }
@@ -191,8 +211,11 @@ class CruditProvider implements ProviderInterface
             $detail = null;
         }
 
+        // The server message is shown as is in the terminal and the logs: keep it a short plain string.
+        $detail = is_string($detail) ? trim($this->printable($detail, self::MAX_MESSAGE_LENGTH)) : '';
+
         throw new ProviderException(
-            sprintf('%s (HTTP %d)', $detail ?? $message, $statusCode),
+            sprintf('%s (HTTP %d)', $detail !== '' ? $detail : $message, $statusCode),
             $response
         );
     }

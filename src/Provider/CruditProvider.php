@@ -16,6 +16,8 @@ use Symfony\Contracts\HttpClient\ResponseInterface;
 class CruditProvider implements ProviderInterface
 {
     private const DOMAIN_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_.+-]*$/';
+    /** Translations sent per request: a first push can carry the whole catalogue of a project. */
+    private const PUSH_BATCH_SIZE = 1000;
     private const MAX_MESSAGE_LENGTH = 200;
     private const LOCALE_PATTERN = '/^[A-Za-z]{2,3}([_-][A-Za-z0-9]{2,8})*$/';
 
@@ -57,11 +59,13 @@ class CruditProvider implements ProviderInterface
             return;
         }
 
-        $response = $this->client->request('POST', sprintf('push/%s', $this->projectCode), [
-            'json' => ['translations' => $entries],
-        ]);
+        foreach (array_chunk($entries, self::PUSH_BATCH_SIZE) as $batch) {
+            $response = $this->client->request('POST', sprintf('push/%s', rawurlencode($this->projectCode)), [
+                'json' => ['translations' => $batch],
+            ]);
 
-        $this->checkResponse($response, 'Unable to push translations to crudit-studio.');
+            $this->checkResponse($response, 'Unable to push translations to crudit-studio.');
+        }
     }
 
     public function read(array $domains, array $locales): TranslatorBag
@@ -74,7 +78,7 @@ class CruditProvider implements ProviderInterface
             $query['locales'] = implode(',', $locales);
         }
 
-        $response = $this->client->request('GET', sprintf('pull/%s', $this->projectCode), [
+        $response = $this->client->request('GET', sprintf('pull/%s', rawurlencode($this->projectCode)), [
             'query' => $query,
         ]);
 

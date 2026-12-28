@@ -159,4 +159,60 @@ class CruditProviderFactoryTest extends TestCase
 
         self::assertSame(0, $maxRedirects);
     }
+
+    public function testCreateSetsDefaultTimeouts(): void
+    {
+        $options = $this->captureOptions('crudit://mycode:mytoken@crudit-studio.example.com');
+
+        self::assertSame(30.0, $options['timeout']);
+        self::assertSame(120.0, $options['max_duration']);
+    }
+
+    public function testCreateAllowsOverridingTimeoutsInTheDsn(): void
+    {
+        $options = $this->captureOptions('crudit://mycode:mytoken@crudit-studio.example.com?timeout=5&max_duration=300.5');
+
+        self::assertSame(5.0, $options['timeout']);
+        self::assertSame(300.5, $options['max_duration']);
+    }
+
+    #[DataProvider('provideInvalidTimeouts')]
+    public function testCreateRejectsInvalidTimeouts(string $query): void
+    {
+        $factory = new CruditProviderFactory(new MockHttpClient());
+
+        self::expectException(InvalidArgumentException::class);
+
+        $factory->create(new Dsn('crudit://mycode:mytoken@crudit-studio.example.com?' . $query));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function provideInvalidTimeouts(): iterable
+    {
+        yield 'text' => ['timeout=abc'];
+        yield 'zero' => ['timeout=0'];
+        yield 'negative' => ['max_duration=-1'];
+        yield 'empty' => ['timeout='];
+        yield 'array' => ['timeout[]=5'];
+        yield 'infinite' => ['max_duration=INF'];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function captureOptions(string $dsn): array
+    {
+        $captured = [];
+        $client = new MockHttpClient(function (string $method, string $url, array $options) use (&$captured) {
+            $captured = $options;
+
+            return new JsonMockResponse([]);
+        });
+
+        (new CruditProviderFactory($client))->create(new Dsn($dsn))->read([], ['fr']);
+
+        return $captured;
+    }
 }

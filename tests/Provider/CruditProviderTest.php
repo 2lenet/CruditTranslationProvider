@@ -362,4 +362,71 @@ class CruditProviderTest extends TestCase
 
         $this->createProvider($client)->read([], ['fr']);
     }
+
+    public function testTheProjectCodeIsEncodedInThePath(): void
+    {
+        $urls = [];
+        $client = new MockHttpClient(function (string $method, string $url) use (&$urls) {
+            $urls[] = $url;
+
+            return new JsonMockResponse([]);
+        });
+        $provider = new CruditProvider(
+            $client->withOptions(['base_uri' => self::BASE_URI]),
+            'a/../b?c#d',
+            'crudit-studio.example.com'
+        );
+        $translatorBag = new TranslatorBag();
+        $translatorBag->addCatalogue(new MessageCatalogue('fr', ['messages' => ['k' => 'v']]));
+
+        $provider->read([], ['fr']);
+        $provider->write($translatorBag);
+
+        self::assertSame(self::BASE_URI . 'pull/a%2F..%2Fb%3Fc%23d?locales=fr', $urls[0]);
+        self::assertSame(self::BASE_URI . 'push/a%2F..%2Fb%3Fc%23d', $urls[1]);
+    }
+
+    public function testWriteSendsLargeCataloguesInBatches(): void
+    {
+        $batchSizes = [];
+        $client = new MockHttpClient(function (string $method, string $url, array $options) use (&$batchSizes) {
+            $batchSizes[] = count(json_decode($options['body'], true)['translations']);
+
+            return new JsonMockResponse([]);
+        });
+        $messages = [];
+        for ($i = 0; $i < 2500; ++$i) {
+            $messages['key.' . $i] = 'value ' . $i;
+        }
+        $translatorBag = new TranslatorBag();
+        $translatorBag->addCatalogue(new MessageCatalogue('fr', ['messages' => $messages]));
+
+        $this->createProvider($client)->write($translatorBag);
+
+        self::assertSame([1000, 1000, 500], $batchSizes);
+    }
+
+    public function testWriteStopsAtTheFirstFailingBatch(): void
+    {
+        $requests = 0;
+        $client = new MockHttpClient(function () use (&$requests) {
+            ++$requests;
+
+            return new JsonMockResponse(['message' => 'Too large.'], ['http_code' => $requests === 2 ? 413 : 200]);
+        });
+        $messages = [];
+        for ($i = 0; $i < 2500; ++$i) {
+            $messages['key.' . $i] = 'value ' . $i;
+        }
+        $translatorBag = new TranslatorBag();
+        $translatorBag->addCatalogue(new MessageCatalogue('fr', ['messages' => $messages]));
+
+        try {
+            $this->createProvider($client)->write($translatorBag);
+            self::fail('A ProviderException was expected.');
+        } catch (ProviderException $e) {
+            self::assertStringContainsString('Too large.', $e->getMessage());
+            self::assertSame(2, $requests);
+        }
+    }
 }

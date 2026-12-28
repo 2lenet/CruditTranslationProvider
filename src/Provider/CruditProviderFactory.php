@@ -16,6 +16,13 @@ class CruditProviderFactory extends AbstractProviderFactory
     /** DSN option to reach a local crudit-studio over plain http (defaults to https). */
     public const OPTION_SCHEME = 'scheme';
 
+    /** DSN options to tune the HTTP timeouts, in seconds. */
+    public const OPTION_TIMEOUT = 'timeout';
+    public const OPTION_MAX_DURATION = 'max_duration';
+
+    private const DEFAULT_TIMEOUT = 30.0;
+    private const DEFAULT_MAX_DURATION = 120.0;
+
     /** Hosts allowed to be reached over plain http: the Bearer token would travel unencrypted otherwise. */
     private const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
 
@@ -49,6 +56,9 @@ class CruditProviderFactory extends AbstractProviderFactory
             'auth_bearer' => $token,
             // The API never redirects: following one could send the token over a weaker scheme.
             'max_redirects' => 0,
+            // Without a bound, a server that answers slowly blocks the command (and the CI job) forever.
+            'timeout' => $this->getSeconds($dsn, self::OPTION_TIMEOUT, self::DEFAULT_TIMEOUT),
+            'max_duration' => $this->getSeconds($dsn, self::OPTION_MAX_DURATION, self::DEFAULT_MAX_DURATION),
         ]);
 
         return new CruditProvider($client, $projectCode, $endpoint);
@@ -76,6 +86,23 @@ class CruditProviderFactory extends AbstractProviderFactory
         }
 
         return $scheme;
+    }
+
+    private function getSeconds(Dsn $dsn, string $option, float $default): float
+    {
+        $value = $dsn->getOption($option);
+        if ($value === null) {
+            return $default;
+        }
+
+        if (!is_string($value) || !is_numeric($value) || !is_finite((float)$value) || (float)$value <= 0) {
+            throw new InvalidArgumentException(sprintf(
+                'The "%s" option of the crudit DSN must be a number of seconds greater than 0.',
+                $option
+            ));
+        }
+
+        return (float)$value;
     }
 
     protected function getSupportedSchemes(): array

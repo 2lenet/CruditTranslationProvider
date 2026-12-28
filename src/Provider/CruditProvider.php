@@ -14,6 +14,9 @@ use Symfony\Contracts\HttpClient\ResponseInterface;
 
 class CruditProvider implements ProviderInterface
 {
+    private const DOMAIN_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_.+-]*$/';
+    private const LOCALE_PATTERN = '/^[A-Za-z]{2,3}([_-][A-Za-z0-9]{2,8})*$/';
+
     public function __construct(
         protected HttpClientInterface $client,
         protected string $projectCode,
@@ -82,8 +85,16 @@ class CruditProvider implements ProviderInterface
         foreach ($locales as $locale) {
             $messagesByLocale[$locale] = [];
         }
-        foreach ($content as $domain => $translationsByLocale) {
+        foreach ($this->validatePayload($content, $response) as $domain => $translationsByLocale) {
+            if ($domains !== [] && !in_array($this->baseDomain((string)$domain), $domains, true)) {
+                continue;
+            }
+
             foreach ($translationsByLocale as $locale => $messages) {
+                if ($locales !== [] && !in_array((string)$locale, $locales, true)) {
+                    continue;
+                }
+
                 $messagesByLocale[$locale][$domain] = $messages;
             }
         }
@@ -92,7 +103,7 @@ class CruditProvider implements ProviderInterface
         foreach ($messagesByLocale as $locale => $messagesByDomain) {
             $catalogue = new MessageCatalogue($locale);
             foreach ($messagesByDomain as $domain => $messages) {
-                $catalogue->add(array_filter($messages, fn (?string $message) => $message !== null), $domain);
+                $catalogue->add(array_filter($messages, fn (?string $message) => $message !== null), (string)$domain);
             }
             $translatorBag->addCatalogue($catalogue);
         }
@@ -106,6 +117,65 @@ class CruditProvider implements ProviderInterface
             'The crudit-studio provider does not support deleting translations: '
             . 'crudit-studio is the authority, remove keys through its UI instead.'
         );
+    }
+
+    /**
+     * The response is not trusted: domains and locales end up in file names written by
+     * translation:pull, so only plain names are accepted.
+     *
+     * @return array<int|string, array<int|string, array<int|string, string|null>>>
+     */
+    protected function validatePayload(mixed $content, ResponseInterface $response): array
+    {
+        if (!is_array($content)) {
+            throw $this->invalidPayload('the response is not an object', $response);
+        }
+
+        foreach ($content as $domain => $translationsByLocale) {
+            if (preg_match(self::DOMAIN_PATTERN, (string)$domain) !== 1 || str_contains((string)$domain, '..')) {
+                throw $this->invalidPayload(sprintf('invalid domain "%s"', $this->printable((string)$domain)), $response);
+            }
+            if (!is_array($translationsByLocale)) {
+                throw $this->invalidPayload(sprintf('domain "%s" is not an object', $domain), $response);
+            }
+
+            foreach ($translationsByLocale as $locale => $messages) {
+                if (preg_match(self::LOCALE_PATTERN, (string)$locale) !== 1) {
+                    throw $this->invalidPayload(sprintf('invalid locale "%s"', $this->printable((string)$locale)), $response);
+                }
+                if (!is_array($messages)) {
+                    throw $this->invalidPayload(sprintf('locale "%s" of domain "%s" is not an object', $locale, $domain), $response);
+                }
+
+                foreach ($messages as $key => $message) {
+                    if ($message !== null && !is_string($message)) {
+                        throw $this->invalidPayload(
+                            sprintf('message "%s" (%s, %s) is not a string', $this->printable((string)$key), $domain, $locale),
+                            $response
+                        );
+                    }
+                }
+            }
+        }
+
+        return $content;
+    }
+
+    private function baseDomain(string $domain): string
+    {
+        return str_ends_with($domain, MessageCatalogue::INTL_DOMAIN_SUFFIX)
+            ? substr($domain, 0, -strlen(MessageCatalogue::INTL_DOMAIN_SUFFIX))
+            : $domain;
+    }
+
+    private function invalidPayload(string $reason, ResponseInterface $response): ProviderException
+    {
+        return new ProviderException(sprintf('Unexpected response from crudit-studio: %s.', $reason), $response);
+    }
+
+    private function printable(string $value): string
+    {
+        return addcslashes(mb_substr($value, 0, 40), "\0..\37\177");
     }
 
     protected function checkResponse(ResponseInterface $response, string $message): void

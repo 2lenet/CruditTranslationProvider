@@ -60,6 +60,8 @@ final class CruditProviderFactory extends AbstractProviderFactory
         $client = $this->client->withOptions([
             'base_uri' => sprintf('%s://%s%s', $httpScheme, $endpoint, self::API_PATH),
             'auth_bearer' => $token,
+            // The size limit counts the bytes received: a compressed response could be far larger once decoded.
+            'headers' => ['Accept-Encoding' => 'identity'],
             // The API never redirects: following one could send the token over a weaker scheme.
             'max_redirects' => 0,
             // Without a bound, a server that answers slowly blocks the command (and the CI job) forever.

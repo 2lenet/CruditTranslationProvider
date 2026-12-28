@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Lle\CruditTranslationProvider\Provider;
 
+use Symfony\Component\Translation\Exception\InvalidArgumentException;
 use Symfony\Component\Translation\Exception\LogicException;
 use Symfony\Component\Translation\Exception\ProviderException;
 use Symfony\Component\Translation\MessageCatalogue;
@@ -17,11 +18,11 @@ use Symfony\Contracts\HttpClient\ResponseInterface;
 
 final class CruditProvider implements ProviderInterface
 {
-    private const DOMAIN_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_.+-]*$/';
+    private const DOMAIN_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_.+-]*$/D';
     /** Translations sent per request: a first push can carry the whole catalogue of a project. */
     private const PUSH_BATCH_SIZE = 1000;
     private const MAX_MESSAGE_LENGTH = 200;
-    private const LOCALE_PATTERN = '/^[A-Za-z]{2,3}([_-][A-Za-z0-9]{2,8})*$/';
+    private const LOCALE_PATTERN = '/^[A-Za-z]{2,3}([_-][A-Za-z0-9]{2,8})*(@[A-Za-z0-9]{2,8})?$/D';
 
     public function __construct(
         private readonly HttpClientInterface $client,
@@ -45,7 +46,14 @@ final class CruditProvider implements ProviderInterface
     {
         $entries = [];
         foreach ($translatorBag->getCatalogues() as $catalogue) {
+            if (!$this->isValidLocale($catalogue->getLocale())) {
+                throw new InvalidArgumentException(sprintf('Unable to push the locale "%s": it is not a valid locale name.', $this->printable($catalogue->getLocale())));
+            }
             foreach ($catalogue->getDomains() as $domain) {
+                // Same rule as when pulling: what is pushed must be something that can be pulled back.
+                if (!$this->isValidDomain($domain)) {
+                    throw new InvalidArgumentException(sprintf('Unable to push the domain "%s": it is not a valid domain name.', $this->printable($domain)));
+                }
                 foreach ($catalogue->all($domain) as $key => $content) {
                     $entries[] = [
                         'key' => $key,
@@ -98,16 +106,8 @@ final class CruditProvider implements ProviderInterface
         foreach ($locales as $locale) {
             $messagesByLocale[$locale] = [];
         }
-        foreach ($this->validatePayload($content, $response) as $domain => $translationsByLocale) {
-            if ($domains !== [] && !in_array($this->baseDomain((string)$domain), $domains, true)) {
-                continue;
-            }
-
-            foreach ($translationsByLocale as $locale => $messages) {
-                if ($locales !== [] && !in_array((string)$locale, $locales, true)) {
-                    continue;
-                }
-
+        foreach ($this->selectTranslations($content, $domains, $locales, $response) as $locale => $messagesByDomain) {
+            foreach ($messagesByDomain as $domain => $messages) {
                 $messagesByLocale[$locale][$domain] = $messages;
             }
         }
@@ -134,27 +134,47 @@ final class CruditProvider implements ProviderInterface
 
     /**
      * The response is not trusted: domains and locales end up in file names written by
-     * translation:pull, so only plain names are accepted.
+     * translation:pull, so only plain names are accepted. What was not requested is ignored
+     * (it is never written), so it is not validated either.
      *
-     * @return array<int|string, array<int|string, array<int|string, string|null>>>
+     * @param array<string> $domains
+     * @param array<string> $locales
+     *
+     * @return array<string, array<string, array<int|string, string|null>>> messages by locale then by domain
      */
-    private function validatePayload(mixed $content, ResponseInterface $response): array
+    private function selectTranslations(mixed $content, array $domains, array $locales, ResponseInterface $response): array
     {
         if (!is_array($content)) {
             throw $this->invalidPayload('the response is not an object', $response);
         }
 
+        $requestedDomains = array_map($this->baseDomain(...), $domains);
+        // "fr-FR" and "fr_FR" are the same locale: the data goes to the locale as it was requested.
+        $requestedLocales = [];
+        foreach ($locales as $locale) {
+            $requestedLocales[$this->normalizeLocale($locale)] = $locale;
+        }
+
+        $selected = [];
         foreach ($content as $domain => $translationsByLocale) {
-            if (preg_match(self::DOMAIN_PATTERN, (string)$domain) !== 1 || str_contains((string)$domain, '..')) {
-                throw $this->invalidPayload(sprintf('invalid domain "%s"', $this->printable((string)$domain)), $response);
+            $domain = (string)$domain;
+            if ($requestedDomains !== [] && !in_array($this->baseDomain($domain), $requestedDomains, true)) {
+                continue;
+            }
+            if (!$this->isValidDomain($domain)) {
+                throw $this->invalidPayload(sprintf('invalid domain "%s"', $this->printable($domain)), $response);
             }
             if (!is_array($translationsByLocale)) {
                 throw $this->invalidPayload(sprintf('domain "%s" is not an object', $domain), $response);
             }
 
             foreach ($translationsByLocale as $locale => $messages) {
-                if (preg_match(self::LOCALE_PATTERN, (string)$locale) !== 1) {
-                    throw $this->invalidPayload(sprintf('invalid locale "%s"', $this->printable((string)$locale)), $response);
+                $locale = (string)$locale;
+                if ($requestedLocales !== [] && !isset($requestedLocales[$this->normalizeLocale($locale)])) {
+                    continue;
+                }
+                if (!$this->isValidLocale($locale)) {
+                    throw $this->invalidPayload(sprintf('invalid locale "%s"', $this->printable($locale)), $response);
                 }
                 if (!is_array($messages)) {
                     throw $this->invalidPayload(sprintf('locale "%s" of domain "%s" is not an object', $locale, $domain), $response);
@@ -168,10 +188,28 @@ final class CruditProvider implements ProviderInterface
                         );
                     }
                 }
+
+                $target = $requestedLocales !== [] ? $requestedLocales[$this->normalizeLocale($locale)] : $locale;
+                $selected[$target][$domain] = $messages;
             }
         }
 
-        return $content;
+        return $selected;
+    }
+
+    private function isValidDomain(string $domain): bool
+    {
+        return preg_match(self::DOMAIN_PATTERN, $domain) === 1 && !str_contains($domain, '..');
+    }
+
+    private function isValidLocale(string $locale): bool
+    {
+        return preg_match(self::LOCALE_PATTERN, $locale) === 1;
+    }
+
+    private function normalizeLocale(string $locale): string
+    {
+        return strtolower(str_replace('-', '_', $locale));
     }
 
     private function baseDomain(string $domain): string

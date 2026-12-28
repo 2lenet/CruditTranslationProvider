@@ -165,6 +165,13 @@ class CruditProviderFactoryTest extends TestCase
         self::assertSame(0, $maxRedirects);
     }
 
+    public function testCreateAsksForAnUncompressedResponseSoThatTheSizeLimitCountsTheRealSize(): void
+    {
+        $options = $this->captureOptions('crudit://mycode:mytoken@crudit-studio.example.com');
+
+        self::assertContains('Accept-Encoding: identity', $options['headers']);
+    }
+
     public function testCreateSetsDefaultTimeouts(): void
     {
         $options = $this->captureOptions('crudit://mycode:mytoken@crudit-studio.example.com');

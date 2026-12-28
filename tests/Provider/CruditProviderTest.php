@@ -10,6 +10,7 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\JsonMockResponse;
 use Symfony\Component\HttpClient\Response\MockResponse;
+use Symfony\Component\Translation\Exception\InvalidArgumentException;
 use Symfony\Component\Translation\Exception\LogicException;
 use Symfony\Component\Translation\Exception\ProviderException;
 use Symfony\Component\Translation\MessageCatalogue;
@@ -202,6 +203,113 @@ class CruditProviderTest extends TestCase
         $provider->delete(new TranslatorBag());
     }
 
+    public function testReadIgnoresAnUnrequestedDomainEvenIfItsNameIsNotValid(): void
+    {
+        $client = new MockHttpClient(fn () => new JsonMockResponse([
+            'messages' => ['fr' => ['a' => 'A']],
+            '../../outside' => ['fr' => ['b' => 'B']],
+            'other' => ['xx/yy' => ['c' => 'C']],
+        ]));
+
+        $bag = $this->createProvider($client)->read(['messages'], ['fr']);
+
+        self::assertSame(['messages' => ['a' => 'A']], $bag->getCatalogue('fr')->all());
+    }
+
+    public function testReadStillRejectsAnInvalidDomainThatWasRequested(): void
+    {
+        $client = new MockHttpClient(fn () => new JsonMockResponse(['../../outside' => ['fr' => ['b' => 'B']]]));
+
+        self::expectException(ProviderException::class);
+
+        $this->createProvider($client)->read(['../../outside'], ['fr']);
+    }
+
+    public function testReadFindsTheRequestedIntlIcuDomain(): void
+    {
+        $client = new MockHttpClient(fn () => new JsonMockResponse([
+            'messages' => ['fr' => ['a' => 'A']],
+            'validators+intl-icu' => ['fr' => ['b' => 'B']],
+        ]));
+
+        $bag = $this->createProvider($client)->read(['messages+intl-icu', 'validators+intl-icu'], ['fr']);
+
+        self::assertSame('A', $bag->getCatalogue('fr')->get('a', 'messages'));
+        self::assertSame('B', $bag->getCatalogue('fr')->get('b', 'validators'));
+    }
+
+    public function testReadKeepsTheDataOfALocaleWrittenWithAnotherSeparator(): void
+    {
+        $client = new MockHttpClient(fn () => new JsonMockResponse(['messages' => ['fr_FR' => ['a' => 'A']]]));
+
+        $bag = $this->createProvider($client)->read(['messages'], ['fr-FR']);
+
+        self::assertSame(['fr-FR'], array_map(
+            static fn ($catalogue) => $catalogue->getLocale(),
+            array_values($bag->getCatalogues())
+        ));
+        self::assertSame('A', $bag->getCatalogue('fr-FR')->get('a', 'messages'));
+    }
+
+    public function testReadAcceptsALocaleWithAModifier(): void
+    {
+        $client = new MockHttpClient(fn () => new JsonMockResponse(['messages' => ['sr@latin' => ['a' => 'A']]]));
+
+        $bag = $this->createProvider($client)->read([], []);
+
+        self::assertSame('A', $bag->getCatalogue('sr@latin')->get('a', 'messages'));
+    }
+
+    public function testWriteAcceptsTheNamesThatReadAccepts(): void
+    {
+        $sent = [];
+        $client = new MockHttpClient(function (string $method, string $url, array $options) use (&$sent) {
+            $sent = json_decode($options['body'], true)['translations'];
+
+            return new JsonMockResponse([]);
+        });
+        $translatorBag = new TranslatorBag();
+        $translatorBag->addCatalogue(new MessageCatalogue('sr@latin', ['messages' => ['a' => 'A']]));
+
+        $this->createProvider($client)->write($translatorBag);
+
+        self::assertSame('sr@latin', $sent[0]['locale']);
+    }
+
+    /**
+     * @param array<string, array<string, string>> $messages
+     */
+    #[DataProvider('provideNamesThatReadWouldRefuse')]
+    public function testWriteRefusesTheNamesThatReadWouldRefuseAndSendsNothing(string $locale, array $messages): void
+    {
+        $requests = 0;
+        $client = new MockHttpClient(function () use (&$requests) {
+            ++$requests;
+
+            return new JsonMockResponse([]);
+        });
+        $translatorBag = new TranslatorBag();
+        $translatorBag->addCatalogue(new MessageCatalogue('fr', ['messages' => ['ok' => 'OK']]));
+        $translatorBag->addCatalogue(new MessageCatalogue($locale, $messages));
+
+        try {
+            $this->createProvider($client)->write($translatorBag);
+            self::fail('An InvalidArgumentException was expected.');
+        } catch (InvalidArgumentException) {
+            self::assertSame(0, $requests);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, array<string, array<string, string>>}>
+     */
+    public static function provideNamesThatReadWouldRefuse(): iterable
+    {
+        yield 'domain starting with an underscore' => ['en', ['_admin' => ['k' => 'v']]];
+        yield 'domain with a slash' => ['en', ['a/b' => ['k' => 'v']]];
+        yield 'locale with a slash' => ['en/x', ['messages' => ['k' => 'v']]];
+    }
+
     /**
      * @param array<mixed> $response
      */
@@ -228,6 +336,8 @@ class CruditProviderTest extends TestCase
         yield 'locale with parent directory' => [['messages' => ['fr/../../x' => ['k' => 'v']]]];
         yield 'locale with slash' => [['messages' => ['fr/x' => ['k' => 'v']]]];
         yield 'empty locale' => [['messages' => ['' => ['k' => 'v']]]];
+        yield 'domain with a trailing line feed' => [["messages\n" => ['fr' => ['k' => 'v']]]];
+        yield 'locale with a trailing line feed' => [['messages' => ["fr\n" => ['k' => 'v']]]];
     }
 
     public function testReadAcceptsRegularDomainsAndLocales(): void

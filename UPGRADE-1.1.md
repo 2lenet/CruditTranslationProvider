@@ -73,16 +73,24 @@ Your users may notice these changes, but your code does not have to change.
 
 **`translation:pull`**
 - The domains and the locales of the response must be plain names. A domain must match
-  `^[A-Za-z0-9][A-Za-z0-9_.+-]*$` without `..`, and a locale `^[A-Za-z]{2,3}([_-][A-Za-z0-9]{2,8})*$`
-  (`fr`, `fr_FR`, `zh-Hant`). Anything else (`../`, `/`, `\`, an empty name...) makes the command fail with a
+  `^[A-Za-z0-9][A-Za-z0-9_.+-]*$` without `..`, and a locale `^[A-Za-z]{2,3}([_-][A-Za-z0-9]{2,8})*(@[A-Za-z0-9]{2,8})?$`
+  (`fr`, `fr_FR`, `zh-Hant`, `sr@latin`); a trailing line feed is refused too. Anything else (`../`, `/`, `\`, an empty name...) makes the command fail with a
   `ProviderException`: they end up in the names of the files written by Symfony.
 - A message must be a string or `null`; an array, a number or a boolean makes the command fail.
 - The domains and the locales you did not ask for (the `domains` and `locales` of your configuration) are
-  ignored when the response contains them. A requested locale missing from the response still gives an empty
-  catalogue, as before.
+  ignored when the response contains them, and they are not validated: only what is kept must have a valid name.
+  A requested locale missing from the response still gives an empty catalogue, as before.
+- `messages+intl-icu` and `messages` designate the same domain when you filter, and `fr-FR` and `fr_FR` the same
+  locale (the data is stored under the locale as you wrote it in your configuration).
+- The pull requests an uncompressed response (`Accept-Encoding: identity`): `max_size` counts the bytes received,
+  so a compressed response could otherwise be far larger once decoded. A pull is therefore a bit heavier on the
+  network.
 - Review the result with `git diff` before committing it, as with any provider.
 
 **`translation:push`**
+- The domains and the locales are checked with the same rules as when pulling, before anything is sent: an
+  `InvalidArgumentException` is thrown for a domain such as `_admin` or a locale such as `fr/x`, which `translation:pull`
+  would refuse anyway.
 - The translations are sent by batches of 1000 entries, so a large catalogue makes several requests. If a batch
   fails, the command stops with the error of crudit-studio: the previous batches are already stored (crudit-studio
   never overwrites a key it knows), and running the command again is safe.

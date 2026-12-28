@@ -3,9 +3,11 @@
 namespace Lle\CruditTranslationProvider\Tests\Provider;
 
 use Lle\CruditTranslationProvider\Provider\CruditProvider;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\JsonMockResponse;
+use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\Translation\Exception\LogicException;
 use Symfony\Component\Translation\Exception\ProviderException;
 use Symfony\Component\Translation\MessageCatalogue;
@@ -196,5 +198,118 @@ class CruditProviderTest extends TestCase
         self::expectException(LogicException::class);
 
         $provider->delete(new TranslatorBag());
+    }
+
+    /**
+     * @param array<mixed> $response
+     */
+    #[DataProvider('provideHostileDomainsAndLocales')]
+    public function testReadRejectsDomainsAndLocalesThatCouldEscapeTheTranslationsDirectory(array $response): void
+    {
+        $client = new MockHttpClient(fn () => new JsonMockResponse($response));
+
+        self::expectException(ProviderException::class);
+
+        $this->createProvider($client)->read([], []);
+    }
+
+    /**
+     * @return iterable<string, array{array<mixed>}>
+     */
+    public static function provideHostileDomainsAndLocales(): iterable
+    {
+        yield 'domain with parent directory' => [['../../src/Evil' => ['fr' => ['k' => 'v']]]];
+        yield 'domain with slash' => [['sub/dir' => ['fr' => ['k' => 'v']]]];
+        yield 'domain with backslash' => [['sub\\dir' => ['fr' => ['k' => 'v']]]];
+        yield 'domain with null byte' => [["messages\0.php" => ['fr' => ['k' => 'v']]]];
+        yield 'empty domain' => [['' => ['fr' => ['k' => 'v']]]];
+        yield 'locale with parent directory' => [['messages' => ['fr/../../x' => ['k' => 'v']]]];
+        yield 'locale with slash' => [['messages' => ['fr/x' => ['k' => 'v']]]];
+        yield 'empty locale' => [['messages' => ['' => ['k' => 'v']]]];
+    }
+
+    public function testReadAcceptsRegularDomainsAndLocales(): void
+    {
+        $client = new MockHttpClient(fn () => new JsonMockResponse([
+            'messages' => ['fr' => ['a' => 'A'], 'fr_FR' => ['a' => 'A'], 'zh-Hant' => ['a' => 'A']],
+            'my-domain.v2' => ['fr' => ['b' => 'B']],
+            'validators+intl-icu' => ['fr' => ['c' => 'C']],
+        ]));
+
+        $bag = $this->createProvider($client)->read([], []);
+
+        self::assertSame('A', $bag->getCatalogue('zh-Hant')->get('a', 'messages'));
+        self::assertSame('B', $bag->getCatalogue('fr')->get('b', 'my-domain.v2'));
+        self::assertSame('C', $bag->getCatalogue('fr')->get('c', 'validators'));
+    }
+
+    public function testReadIgnoresDomainsAndLocalesThatWereNotRequested(): void
+    {
+        $client = new MockHttpClient(fn () => new JsonMockResponse([
+            'messages' => ['fr' => ['a' => 'A'], 'de' => ['a' => 'A-de']],
+            'other' => ['fr' => ['b' => 'B']],
+        ]));
+
+        $bag = $this->createProvider($client)->read(['messages'], ['fr']);
+
+        self::assertSame(['fr'], array_map(
+            static fn ($catalogue) => $catalogue->getLocale(),
+            array_values($bag->getCatalogues())
+        ));
+        self::assertSame(['messages' => ['a' => 'A']], $bag->getCatalogue('fr')->all());
+    }
+
+    /**
+     * @param array<mixed> $response
+     */
+    #[DataProvider('provideMalformedPayloads')]
+    public function testReadThrowsAProviderExceptionOnAMalformedPayload(array $response): void
+    {
+        $client = new MockHttpClient(fn () => new JsonMockResponse($response));
+
+        self::expectException(ProviderException::class);
+
+        $this->createProvider($client)->read([], []);
+    }
+
+    /**
+     * @return iterable<string, array{array<mixed>}>
+     */
+    public static function provideMalformedPayloads(): iterable
+    {
+        yield 'locale level is not an array' => [['messages' => 'oops']];
+        yield 'messages level is not an array' => [['messages' => ['fr' => 'oops']]];
+        yield 'message is an array' => [['messages' => ['fr' => ['k' => ['nested']]]]];
+        yield 'message is an integer' => [['messages' => ['fr' => ['k' => 42]]]];
+    }
+
+    public function testReadThrowsAProviderExceptionWhenTheBodyIsNotJson(): void
+    {
+        $client = new MockHttpClient(fn () => new MockResponse('<html>Maintenance</html>', ['http_code' => 200]));
+
+        self::expectException(ProviderException::class);
+
+        $this->createProvider($client)->read([], ['fr']);
+    }
+
+    public function testReadThrowsAProviderExceptionOnATransportError(): void
+    {
+        $client = new MockHttpClient(fn () => new MockResponse('', ['error' => 'Connection refused']));
+
+        self::expectException(ProviderException::class);
+        self::expectExceptionMessage('Connection refused');
+
+        $this->createProvider($client)->read([], ['fr']);
+    }
+
+    public function testWriteThrowsAProviderExceptionOnATransportError(): void
+    {
+        $client = new MockHttpClient(fn () => new MockResponse('', ['error' => 'Connection refused']));
+        $translatorBag = new TranslatorBag();
+        $translatorBag->addCatalogue(new MessageCatalogue('fr', ['messages' => ['k' => 'v']]));
+
+        self::expectException(ProviderException::class);
+
+        $this->createProvider($client)->write($translatorBag);
     }
 }

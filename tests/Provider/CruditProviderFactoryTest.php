@@ -4,10 +4,12 @@ namespace Lle\CruditTranslationProvider\Tests\Provider;
 
 use Lle\CruditTranslationProvider\Provider\CruditProvider;
 use Lle\CruditTranslationProvider\Provider\CruditProviderFactory;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\JsonMockResponse;
 use Symfony\Component\Translation\Exception\IncompleteDsnException;
+use Symfony\Component\Translation\Exception\InvalidArgumentException;
 use Symfony\Component\Translation\Exception\UnsupportedSchemeException;
 use Symfony\Component\Translation\Provider\Dsn;
 
@@ -90,5 +92,71 @@ class CruditProviderFactoryTest extends TestCase
         self::expectException(IncompleteDsnException::class);
 
         $factory->create(new Dsn('crudit://mycode@crudit-studio.example.com'));
+    }
+
+    #[DataProvider('provideLoopbackHosts')]
+    public function testCreateAllowsPlainHttpOnLoopbackHosts(string $host): void
+    {
+        $factory = new CruditProviderFactory(new MockHttpClient());
+
+        $provider = $factory->create(new Dsn(sprintf('crudit://mycode:mytoken@%s:8328?scheme=http', $host)));
+
+        self::assertInstanceOf(CruditProvider::class, $provider);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function provideLoopbackHosts(): iterable
+    {
+        yield 'localhost' => ['localhost'];
+        yield 'ipv4 loopback' => ['127.0.0.1'];
+        yield 'ipv6 loopback' => ['[::1]'];
+    }
+
+    public function testCreateRejectsPlainHttpOnARemoteHost(): void
+    {
+        $factory = new CruditProviderFactory(new MockHttpClient());
+
+        self::expectException(InvalidArgumentException::class);
+
+        $factory->create(new Dsn('crudit://mycode:mytoken@crudit-studio.example.com?scheme=http'));
+    }
+
+    #[DataProvider('provideInvalidSchemes')]
+    public function testCreateRejectsAnInvalidSchemeOption(string $query): void
+    {
+        $factory = new CruditProviderFactory(new MockHttpClient());
+
+        self::expectException(InvalidArgumentException::class);
+
+        $factory->create(new Dsn('crudit://mycode:mytoken@localhost:8328?' . $query));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function provideInvalidSchemes(): iterable
+    {
+        yield 'ftp' => ['scheme=ftp'];
+        yield 'file' => ['scheme=file'];
+        yield 'empty' => ['scheme='];
+        yield 'array' => ['scheme[]=http'];
+        yield 'url injection' => ['scheme=https%3A%2F%2Fevil.example%2F%3F'];
+    }
+
+    public function testCreateDisablesRedirectsSoTheTokenCannotBeSentAnywhereElse(): void
+    {
+        $maxRedirects = null;
+        $client = new MockHttpClient(function (string $method, string $url, array $options) use (&$maxRedirects) {
+            $maxRedirects = $options['max_redirects'] ?? null;
+
+            return new JsonMockResponse([]);
+        });
+        $factory = new CruditProviderFactory($client);
+
+        $factory->create(new Dsn('crudit://mycode:mytoken@crudit-studio.example.com'))->read([], ['fr']);
+
+        self::assertSame(0, $maxRedirects);
     }
 }

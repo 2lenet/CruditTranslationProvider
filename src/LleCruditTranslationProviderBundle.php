@@ -1,9 +1,11 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Lle\CruditTranslationProvider;
 
 use Symfony\Component\HttpKernel\Bundle\Bundle;
 
-class LleCruditTranslationProviderBundle extends Bundle
+final class LleCruditTranslationProviderBundle extends Bundle
 {
 }

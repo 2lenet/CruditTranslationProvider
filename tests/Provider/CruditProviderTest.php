@@ -291,6 +291,21 @@ class CruditProviderTest extends TestCase
         self::assertSame('404', $sent[0]['domain']);
     }
 
+    public function testReadAsksTheServerForTheBaseNameOfIntlIcuDomains(): void
+    {
+        $url = null;
+        $client = new MockHttpClient(function (string $method, string $requested) use (&$url) {
+            $url = $requested;
+
+            return new JsonMockResponse([]);
+        });
+
+        $this->createProvider($client)->read(['messages+intl-icu', 'messages', 'validators+intl-icu'], ['fr']);
+
+        // crudit-studio stores the domains without the suffix and filters on the exact name.
+        self::assertSame(self::BASE_URI . 'pull/mycode?domains=messages%2Cvalidators&locales=fr', $url);
+    }
+
     public function testReadAcceptsALocaleWithAModifier(): void
     {
         $client = new MockHttpClient(fn () => new JsonMockResponse(['messages' => ['sr@latin' => ['a' => 'A']]]));

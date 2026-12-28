@@ -83,7 +83,8 @@ final class CruditProvider implements ProviderInterface
     {
         $query = [];
         if ($domains !== []) {
-            $query['domains'] = implode(',', $domains);
+            // crudit-studio stores the domains without "+intl-icu" (see write()) and filters on the exact name.
+            $query['domains'] = implode(',', array_unique(array_map($this->baseDomain(...), $domains)));
         }
         if ($locales !== []) {
             $query['locales'] = implode(',', $locales);

@@ -50,6 +50,7 @@ final class CruditProvider implements ProviderInterface
                 throw new InvalidArgumentException(sprintf('Unable to push the locale "%s": it is not a valid locale name.', $this->printable($catalogue->getLocale())));
             }
             foreach ($catalogue->getDomains() as $domain) {
+                $domain = (string)$domain; // PHP turns a numeric domain such as "404" into an int key
                 // Same rule as when pulling: what is pushed must be something that can be pulled back.
                 if (!$this->isValidDomain($domain)) {
                     throw new InvalidArgumentException(sprintf('Unable to push the domain "%s": it is not a valid domain name.', $this->printable($domain)));
@@ -149,11 +150,7 @@ final class CruditProvider implements ProviderInterface
         }
 
         $requestedDomains = array_map($this->baseDomain(...), $domains);
-        // "fr-FR" and "fr_FR" are the same locale: the data goes to the locale as it was requested.
-        $requestedLocales = [];
-        foreach ($locales as $locale) {
-            $requestedLocales[$this->normalizeLocale($locale)] = $locale;
-        }
+        $requestedLocales = $locales;
 
         $selected = [];
         foreach ($content as $domain => $translationsByLocale) {
@@ -168,10 +165,16 @@ final class CruditProvider implements ProviderInterface
                 throw $this->invalidPayload(sprintf('domain "%s" is not an object', $domain), $response);
             }
 
+            $present = array_map('strval', array_keys($translationsByLocale));
             foreach ($translationsByLocale as $locale => $messages) {
                 $locale = (string)$locale;
-                if ($requestedLocales !== [] && !isset($requestedLocales[$this->normalizeLocale($locale)])) {
-                    continue;
+                $target = $locale;
+                if ($requestedLocales !== []) {
+                    // The exact spelling wins; the other one is only used when the exact one is absent.
+                    $target = $this->matchRequestedLocale($locale, $locales, $present);
+                    if ($target === null) {
+                        continue;
+                    }
                 }
                 if (!$this->isValidLocale($locale)) {
                     throw $this->invalidPayload(sprintf('invalid locale "%s"', $this->printable($locale)), $response);
@@ -189,12 +192,32 @@ final class CruditProvider implements ProviderInterface
                     }
                 }
 
-                $target = $requestedLocales !== [] ? $requestedLocales[$this->normalizeLocale($locale)] : $locale;
                 $selected[$target][$domain] = $messages;
             }
         }
 
         return $selected;
+    }
+
+    /**
+     * "fr-FR" and "fr_FR" are the same locale: the data goes to the locale as it was requested,
+     * unless the response also has that exact locale for the domain.
+     *
+     * @param array<string> $requested
+     * @param array<string> $present locales of the response for the domain
+     */
+    private function matchRequestedLocale(string $locale, array $requested, array $present): ?string
+    {
+        if (in_array($locale, $requested, true)) {
+            return $locale;
+        }
+        foreach ($requested as $candidate) {
+            if ($this->normalizeLocale($candidate) === $this->normalizeLocale($locale) && !in_array($candidate, $present, true)) {
+                return $candidate;
+            }
+        }
+
+        return null;
     }
 
     private function isValidDomain(string $domain): bool

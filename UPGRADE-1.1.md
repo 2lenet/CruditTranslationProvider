@@ -81,7 +81,8 @@ Your users may notice these changes, but your code does not have to change.
   ignored when the response contains them, and they are not validated: only what is kept must have a valid name.
   A requested locale missing from the response still gives an empty catalogue, as before.
 - `messages+intl-icu` and `messages` designate the same domain when you filter, and `fr-FR` and `fr_FR` the same
-  locale (the data is stored under the locale as you wrote it in your configuration).
+  locale (the data is stored under the locale as you wrote it in your configuration). If the response has both
+  spellings, the exact one wins.
 - The pull requests an uncompressed response (`Accept-Encoding: identity`): `max_size` counts the bytes received,
   so a compressed response could otherwise be far larger once decoded. A pull is therefore a bit heavier on the
   network.

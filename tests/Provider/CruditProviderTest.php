@@ -251,6 +251,46 @@ class CruditProviderTest extends TestCase
         self::assertSame('A', $bag->getCatalogue('fr-FR')->get('a', 'messages'));
     }
 
+    public function testReadPrefersTheExactLocaleWhenBothSpellingsAreReturned(): void
+    {
+        $client = new MockHttpClient(fn () => new JsonMockResponse([
+            'messages' => ['fr_FR' => ['a' => 'underscore'], 'fr-FR' => ['a' => 'dash']],
+        ]));
+
+        $bag = $this->createProvider($client)->read(['messages'], ['fr_FR']);
+
+        self::assertSame('underscore', $bag->getCatalogue('fr_FR')->get('a', 'messages'));
+        self::assertCount(1, $bag->getCatalogues());
+    }
+
+    public function testReadKeepsBothSpellingsApartWhenBothAreRequested(): void
+    {
+        $client = new MockHttpClient(fn () => new JsonMockResponse([
+            'messages' => ['fr-FR' => ['a' => 'dash'], 'fr_FR' => ['a' => 'underscore']],
+        ]));
+
+        $bag = $this->createProvider($client)->read(['messages'], ['fr_FR', 'fr-FR']);
+
+        self::assertSame('underscore', $bag->getCatalogue('fr_FR')->get('a', 'messages'));
+        self::assertSame('dash', $bag->getCatalogue('fr-FR')->get('a', 'messages'));
+    }
+
+    public function testWriteSupportsANumericDomain(): void
+    {
+        $sent = [];
+        $client = new MockHttpClient(function (string $method, string $url, array $options) use (&$sent) {
+            $sent = json_decode($options['body'], true)['translations'];
+
+            return new JsonMockResponse([]);
+        });
+        $translatorBag = new TranslatorBag();
+        $translatorBag->addCatalogue(new MessageCatalogue('fr', ['404' => ['title' => 'Introuvable']]));
+
+        $this->createProvider($client)->write($translatorBag);
+
+        self::assertSame('404', $sent[0]['domain']);
+    }
+
     public function testReadAcceptsALocaleWithAModifier(): void
     {
         $client = new MockHttpClient(fn () => new JsonMockResponse(['messages' => ['sr@latin' => ['a' => 'A']]]));

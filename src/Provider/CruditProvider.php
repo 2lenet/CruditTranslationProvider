@@ -110,7 +110,7 @@ class CruditProvider implements ProviderInterface
 
         $translatorBag = new TranslatorBag();
         foreach ($messagesByLocale as $locale => $messagesByDomain) {
-            $catalogue = new MessageCatalogue($locale);
+            $catalogue = new MessageCatalogue((string)$locale);
             foreach ($messagesByDomain as $domain => $messages) {
                 $catalogue->add(array_filter($messages, fn (?string $message) => $message !== null), (string)$domain);
             }

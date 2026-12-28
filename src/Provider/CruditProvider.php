@@ -150,7 +150,6 @@ final class CruditProvider implements ProviderInterface
         }
 
         $requestedDomains = array_map($this->baseDomain(...), $domains);
-        $requestedLocales = $locales;
 
         $selected = [];
         foreach ($content as $domain => $translationsByLocale) {
@@ -169,7 +168,7 @@ final class CruditProvider implements ProviderInterface
             foreach ($translationsByLocale as $locale => $messages) {
                 $locale = (string)$locale;
                 $target = $locale;
-                if ($requestedLocales !== []) {
+                if ($locales !== []) {
                     // The exact spelling wins; the other one is only used when the exact one is absent.
                     $target = $this->matchRequestedLocale($locale, $locales, $present);
                     if ($target === null) {

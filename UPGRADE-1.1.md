@@ -29,7 +29,7 @@ host or over another scheme. A redirect (301, 302...) is now reported as an erro
 If crudit-studio is behind a proxy that redirects (http to https, `www.` host, trailing slash), put the final host
 in the DSN.
 
-### 3. Check the long pulls and pushes
+### 3. Check the long and the large pulls and pushes
 
 Every HTTP request is now limited: `timeout` is the time without receiving any data (30 s by default) and
 `max_duration` the total duration of a request (120 s by default). A `translation:pull` that takes longer than
@@ -39,7 +39,16 @@ Every HTTP request is now limited: `timeout` is the time without receiving any d
 CRUDIT_TRANSLATION_DSN=crudit://PROJECT_CODE:TOKEN@crudit-studio.example.com?timeout=60&max_duration=600
 ```
 
-Both must be numbers greater than 0, otherwise the DSN is refused.
+A response is also limited in size: `max_size`, in megabytes (10 by default). A bigger response is cut while it is
+downloaded and `translation:pull` fails with `The response is larger than 10 MB`. The whole response is decoded in
+memory (about 5 times its size), so 10 MB (about 80 000 translations, for example 10 000 keys in 8 locales) already
+needs around 50 MB. Raise it only if your catalogue is bigger and your `memory_limit` allows it:
+
+```dotenv
+CRUDIT_TRANSLATION_DSN=crudit://PROJECT_CODE:TOKEN@crudit-studio.example.com?max_size=25
+```
+
+The three options must be numbers greater than 0, otherwise the DSN is refused.
 
 ### 4. Stop extending the classes of the bundle
 

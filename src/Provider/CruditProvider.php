@@ -88,6 +88,8 @@ final class CruditProvider implements ProviderInterface
 
         try {
             $content = $response->toArray(false);
+        } catch (TransportExceptionInterface $e) {
+            throw $this->transportError('Unable to pull translations from crudit-studio.', $response, $e);
         } catch (ExceptionInterface $e) {
             throw $this->invalidPayload('the body is not valid JSON', $response, $e);
         }
@@ -189,6 +191,17 @@ final class CruditProvider implements ProviderInterface
         );
     }
 
+    private function transportError(string $message, ResponseInterface $response, TransportExceptionInterface $e): ProviderException
+    {
+        // The HTTP client wraps what on_progress throws: look at the previous exception too.
+        $tooLarge = $e instanceof ResponseTooLargeException ? $e : $e->getPrevious();
+        $reason = $tooLarge instanceof ResponseTooLargeException
+            ? $tooLarge->getMessage()
+            : 'Network error: ' . $this->printable($e->getMessage(), self::MAX_MESSAGE_LENGTH);
+
+        return new ProviderException(sprintf('%s %s', $message, $reason), $response, 0, $e instanceof \Exception ? $e : null);
+    }
+
     private function printable(string $value, int $length = 40): string
     {
         return addcslashes(mb_substr($value, 0, $length), "\0..\37\177");
@@ -199,12 +212,7 @@ final class CruditProvider implements ProviderInterface
         try {
             $statusCode = $response->getStatusCode();
         } catch (TransportExceptionInterface $e) {
-            throw new ProviderException(
-                sprintf('%s Network error: %s', $message, $this->printable($e->getMessage(), self::MAX_MESSAGE_LENGTH)),
-                $response,
-                0,
-                $e instanceof \Exception ? $e : null
-            );
+            throw $this->transportError($message, $response, $e);
         }
 
         if ($statusCode >= 200 && $statusCode < 300) {

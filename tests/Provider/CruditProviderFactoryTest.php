@@ -10,10 +10,13 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\JsonMockResponse;
+use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\Translation\Exception\IncompleteDsnException;
 use Symfony\Component\Translation\Exception\InvalidArgumentException;
+use Symfony\Component\Translation\Exception\ProviderException;
 use Symfony\Component\Translation\Exception\UnsupportedSchemeException;
 use Symfony\Component\Translation\Provider\Dsn;
+use Symfony\Component\Translation\Provider\ProviderInterface;
 
 class CruditProviderFactoryTest extends TestCase
 {
@@ -199,6 +202,12 @@ class CruditProviderFactoryTest extends TestCase
         yield 'empty' => ['timeout='];
         yield 'array' => ['timeout[]=5'];
         yield 'infinite' => ['max_duration=INF'];
+        yield 'size text' => ['max_size=abc'];
+        yield 'size zero' => ['max_size=0'];
+        yield 'size negative' => ['max_size=-5'];
+        yield 'size empty' => ['max_size='];
+        yield 'size array' => ['max_size[]=5'];
+        yield 'size infinite' => ['max_size=1e999'];
     }
 
     /**
@@ -216,5 +225,82 @@ class CruditProviderFactoryTest extends TestCase
         (new CruditProviderFactory($client))->create(new Dsn($dsn))->read([], ['fr']);
 
         return $captured;
+    }
+
+    public function testPullRefusesAResponseLargerThanTenMegabytesByDefault(): void
+    {
+        $provider = $this->createProviderReturning(self::jsonOfAbout(11), 'crudit://mycode:mytoken@crudit-studio.example.com');
+
+        try {
+            $provider->read([], ['fr']);
+            self::fail('A ProviderException was expected.');
+        } catch (ProviderException $e) {
+            self::assertStringContainsString('larger than 10 MB', $e->getMessage());
+            self::assertStringContainsString('max_size', $e->getMessage());
+        }
+    }
+
+    public function testPullAcceptsAResponseJustUnderTheDefaultLimit(): void
+    {
+        $provider = $this->createProviderReturning(self::jsonOfAbout(9), 'crudit://mycode:mytoken@crudit-studio.example.com');
+
+        $bag = $provider->read([], ['fr']);
+
+        self::assertNotEmpty($bag->getCatalogue('fr')->all('messages'));
+    }
+
+    public function testTheMaximumResponseSizeCanBeRaisedInTheDsn(): void
+    {
+        $provider = $this->createProviderReturning(self::jsonOfAbout(11), 'crudit://mycode:mytoken@crudit-studio.example.com?max_size=20');
+
+        $bag = $provider->read([], ['fr']);
+
+        self::assertNotEmpty($bag->getCatalogue('fr')->all('messages'));
+    }
+
+    public function testTheMaximumResponseSizeCanBeLoweredInTheDsn(): void
+    {
+        $provider = $this->createProviderReturning(self::jsonOfAbout(2), 'crudit://mycode:mytoken@crudit-studio.example.com?max_size=1.5');
+
+        self::expectException(ProviderException::class);
+        self::expectExceptionMessage('larger than 1.5 MB');
+
+        $provider->read([], ['fr']);
+    }
+
+    public function testAnOversizedErrorResponseIsRefusedToo(): void
+    {
+        $client = new MockHttpClient(fn () => new MockResponse(str_repeat('x', 11 * 1024 * 1024), ['http_code' => 500]));
+        $provider = (new CruditProviderFactory($client))->create(new Dsn('crudit://mycode:mytoken@crudit-studio.example.com'));
+
+        self::expectException(ProviderException::class);
+        self::expectExceptionMessage('larger than 10 MB');
+
+        $provider->read([], ['fr']);
+    }
+
+    private function createProviderReturning(string $json, string $dsn): ProviderInterface
+    {
+        $client = new MockHttpClient(fn () => new MockResponse($json, [
+            'response_headers' => ['content-type: application/json'],
+        ]));
+
+        return (new CruditProviderFactory($client))->create(new Dsn($dsn));
+    }
+
+    /**
+     * A valid pull response of about $megabytes MB.
+     */
+    private static function jsonOfAbout(int $megabytes): string
+    {
+        $messages = [];
+        $size = 0;
+        for ($i = 0; $size < $megabytes * 1024 * 1024; ++$i) {
+            $key = 'crudit.module.field.label_' . $i;
+            $messages[$key] = 'Label of the field number ' . $i . ' to translate';
+            $size += strlen($key) + strlen($messages[$key]) + 6;
+        }
+
+        return json_encode(['messages' => ['fr' => $messages]], JSON_THROW_ON_ERROR);
     }
 }

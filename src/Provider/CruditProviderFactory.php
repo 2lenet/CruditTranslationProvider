@@ -22,8 +22,12 @@ final class CruditProviderFactory extends AbstractProviderFactory
     public const OPTION_TIMEOUT = 'timeout';
     public const OPTION_MAX_DURATION = 'max_duration';
 
+    /** DSN option for the maximum size of a response, in megabytes (1 MB = 1024 * 1024 bytes). */
+    public const OPTION_MAX_SIZE = 'max_size';
+
     private const DEFAULT_TIMEOUT = 30.0;
     private const DEFAULT_MAX_DURATION = 120.0;
+    private const DEFAULT_MAX_SIZE = 10.0;
 
     /** Hosts allowed to be reached over plain http: the Bearer token would travel unencrypted otherwise. */
     private const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
@@ -59,8 +63,10 @@ final class CruditProviderFactory extends AbstractProviderFactory
             // The API never redirects: following one could send the token over a weaker scheme.
             'max_redirects' => 0,
             // Without a bound, a server that answers slowly blocks the command (and the CI job) forever.
-            'timeout' => $this->getSeconds($dsn, self::OPTION_TIMEOUT, self::DEFAULT_TIMEOUT),
-            'max_duration' => $this->getSeconds($dsn, self::OPTION_MAX_DURATION, self::DEFAULT_MAX_DURATION),
+            'timeout' => $this->getPositiveNumber($dsn, self::OPTION_TIMEOUT, self::DEFAULT_TIMEOUT, 'seconds'),
+            'max_duration' => $this->getPositiveNumber($dsn, self::OPTION_MAX_DURATION, self::DEFAULT_MAX_DURATION, 'seconds'),
+            // The whole response is decoded in memory (about 5 times its size): refuse it while downloading.
+            'on_progress' => $this->createSizeLimit($this->getPositiveNumber($dsn, self::OPTION_MAX_SIZE, self::DEFAULT_MAX_SIZE, 'megabytes')),
         ]);
 
         return new CruditProvider($client, $projectCode, $endpoint);
@@ -90,7 +96,7 @@ final class CruditProviderFactory extends AbstractProviderFactory
         return $scheme;
     }
 
-    private function getSeconds(Dsn $dsn, string $option, float $default): float
+    private function getPositiveNumber(Dsn $dsn, string $option, float $default, string $unit): float
     {
         $value = $dsn->getOption($option);
         if ($value === null) {
@@ -99,12 +105,24 @@ final class CruditProviderFactory extends AbstractProviderFactory
 
         if (!is_string($value) || !is_numeric($value) || !is_finite((float)$value) || (float)$value <= 0) {
             throw new InvalidArgumentException(sprintf(
-                'The "%s" option of the crudit DSN must be a number of seconds greater than 0.',
-                $option
+                'The "%s" option of the crudit DSN must be a number of %s greater than 0.',
+                $option,
+                $unit
             ));
         }
 
         return (float)$value;
+    }
+
+    private function createSizeLimit(float $maxSizeInMegabytes): \Closure
+    {
+        $maxBytes = (int)($maxSizeInMegabytes * 1024 * 1024);
+
+        return static function (int $downloaded, int $expected) use ($maxBytes, $maxSizeInMegabytes): void {
+            if ($downloaded > $maxBytes || $expected > $maxBytes) {
+                throw new ResponseTooLargeException($maxSizeInMegabytes);
+            }
+        };
     }
 
     protected function getSupportedSchemes(): array

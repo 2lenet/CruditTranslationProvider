@@ -63,11 +63,12 @@ For a local crudit-studio over plain HTTP, add `?scheme=http` (only accepted for
 CRUDIT_TRANSLATION_DSN=crudit://PROJECT_CODE:TOKEN@localhost:8328?scheme=http
 ```
 
-Optional parameters, in seconds, to bound each HTTP request: `timeout` (time without receiving data, `30` by
-default) and `max_duration` (total duration, `120` by default). Redirects are not followed.
+Optional parameters to bound each HTTP request: `timeout` (seconds without receiving data, `30` by default),
+`max_duration` (total seconds, `120` by default) and `max_size` (megabytes of the response, `10` by default).
+Redirects are not followed.
 
 ```dotenv
-CRUDIT_TRANSLATION_DSN=crudit://PROJECT_CODE:TOKEN@crudit-studio.example.com?timeout=60&max_duration=600
+CRUDIT_TRANSLATION_DSN=crudit://PROJECT_CODE:TOKEN@crudit-studio.example.com?timeout=60&max_duration=600&max_size=25
 ```
 
 ## Usage
